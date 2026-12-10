@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NodeNotes</title>
+  <style>
+    :root { --bg: #faf8f3; --ink: #23201b; --muted: #857f72; --line: #e7e2d6;
+      --yellow: #fff3b0; --blue: #cfe8ff; --green: #d3f5d6; --pink: #ffd6e5; --purple: #e6dcff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: "Avenir Next", system-ui, sans-serif; background: var(--bg); color: var(--ink); }
+    header { max-width: 1000px; margin: 0 auto; padding: 28px 20px 8px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 28px; flex: 1; }
+    h1 small { font-size: 13px; color: var(--muted); font-weight: 400; margin-left: 8px; }
+    #search { padding: 10px 14px; border: 1px solid var(--line); border-radius: 999px; width: 260px; font: inherit; background: #fff; }
+    .composer { max-width: 560px; margin: 16px auto 28px; background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: 0 4px 18px rgba(0,0,0,.05); }
+    .composer input, .composer textarea { width: 100%; border: none; outline: none; font: inherit; background: transparent; resize: none; }
+    .composer input { font-weight: 600; font-size: 17px; margin-bottom: 6px; }
+    .composer textarea { min-height: 60px; }
+    .row { display: flex; justify-content: space-between; align-items: center; margin-top: 8px; }
+    .swatches { display: flex; gap: 6px; }
+    .sw { width: 20px; height: 20px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; }
+    .sw.on { border-color: var(--ink); }
+    button { font: inherit; border: none; border-radius: 8px; padding: 8px 16px; cursor: pointer; background: var(--ink); color: #fff; }
+    button.icon { background: transparent; color: var(--ink); padding: 4px 6px; opacity: .55; }
+    button.icon:hover { opacity: 1; }
+    .grid { max-width: 1000px; margin: 0 auto; padding: 0 20px 40px; columns: 240px; column-gap: 16px; }
+    .note { break-inside: avoid; margin-bottom: 16px; border-radius: 12px; padding: 14px 14px 8px; box-shadow: 0 2px 8px rgba(0,0,0,.06); position: relative; }
+    .note h3 { margin: 0 0 6px; font-size: 16px; }
+    .note p { margin: 0; white-space: pre-wrap; line-height: 1.45; }
+    .note .meta { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; font-size: 11px; color: var(--muted); }
+    .note.pinned::before { content: "📌"; position: absolute; top: -8px; right: 10px; }
+    .note [contenteditable] { outline: none; border-radius: 4px; }
+    .note [contenteditable]:focus { background: rgba(255,255,255,.6); }
+    .empty, .err { text-align: center; color: var(--muted); padding: 40px; column-span: all; }
+    .err { color: #b42318; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>📝 NodeNotes <small>Express + MongoDB</small></h1>
+    <input id="search" placeholder="Search notes…" />
+  </header>
+
+  <form class="composer" id="composer">
+    <input id="title" placeholder="Title" maxlength="120" />
+    <textarea id="content" placeholder="Take a note…" required></textarea>
+    <div class="row">
+      <div class="swatches" id="swatches"></div>
+      <button>Save</button>
+    </div>
+  </form>
+
+  <div class="grid" id="grid"></div>
+
+  <script>
+    // Change this after deploying the backend (e.g. to your Vercel URL)
+    const API_URL = 'http://localhost:3002';
+    const COLORS = ['yellow', 'blue', 'green', 'pink', 'purple'];
+    const $ = (id) => document.getElementById(id);
+    let chosenColor = 'yellow';
+
+    // ---------- tiny API client ----------
+    async function api(path, options = {}) {
+      const res = await fetch(API_URL + path, { headers: { 'Content-Type': 'application/json' }, ...options });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+
+    // ---------- colour picker ----------
+    COLORS.forEach((c) => {
+      const s = document.createElement('span');
+      s.className = 'sw' + (c === chosenColor ? ' on' : '');
+      s.style.background = `var(--${c})`;
+      s.title = c;
+      s.onclick = () => { chosenColor = c; document.querySelectorAll('.sw').forEach((x) => x.classList.toggle('on', x === s)); };
+      $('swatches').appendChild(s);
+    });
+
+    // ---------- render ----------
+    const timeAgo = (d) => {
+      const s = (Date.now() - new Date(d)) / 1000;
+      if (s < 60) return 'just now';
+      if (s < 3600) return Math.floor(s / 60) + 'm ago';
+      if (s < 86400) return Math.floor(s / 3600) + 'h ago';
+      return new Date(d).toLocaleDateString();
+    };
+
+    function noteCard(n) {
+      const el = document.createElement('div');
+      el.className = 'note' + (n.pinned ? ' pinned' : '');
+      el.style.background = `var(--${n.color})`;
+      el.innerHTML = `<h3 contenteditable="true"></h3><p contenteditable="true"></p>
+        <div class="meta"><span>${timeAgo(n.updatedAt)}</span>
+        <span><button class="icon" data-a="pin" title="Pin">${n.pinned ? '📍' : '📌'}</button><button class="icon" data-a="color" title="Change colour">🎨</button><button class="icon" data-a="del" title="Delete">🗑️</button></span></div>`;
+      // textContent (not innerHTML) so notes can't inject HTML
+      el.querySelector('h3').textContent = n.title;
+      el.querySelector('p').textContent = n.content;
+
+      // Editing in place: save when you click away
+      el.querySelector('h3').onblur = (e) => e.target.textContent !== n.title && update(n._id, { title: e.target.textContent });
+      el.querySelector('p').onblur = (e) => e.target.innerText.trim() && e.target.innerText !== n.content && update(n._id, { content: e.target.innerText });
+
+      el.querySelector('[data-a=pin]').onclick = () => update(n._id, { pinned: !n.pinned });
+      el.querySelector('[data-a=color]').onclick = () => update(n._id, { color: COLORS[(COLORS.indexOf(n.color) + 1) % COLORS.length] });
+      el.querySelector('[data-a=del]').onclick = async () => { if (confirm('Delete this note?')) { await api('/notes/' + n._id, { method: 'DELETE' }); load(); } };
+      return el;
+    }
+
+    async function load() {
+      const q = $('search').value.trim();
+      try {
+        const notes = await api('/notes' + (q ? '?q=' + encodeURIComponent(q) : ''));
+        $('grid').innerHTML = '';
+        if (!notes.length) $('grid').innerHTML = `<div class="empty">${q ? 'No notes match “' + q.replace(/</g, '&lt;') + '”' : 'No notes yet — write your first one above!'}</div>`;
+        notes.forEach((n) => $('grid').appendChild(noteCard(n)));
+      } catch (err) {
+        $('grid').innerHTML = `<div class="err">Can't reach the backend at ${API_URL}. Is it running? (${err.message})</div>`;
+      }
+    }
+
+    async function update(id, changes) {
+      try { await api('/notes/' + id, { method: 'PUT', body: JSON.stringify(changes) }); }
+      catch (err) { alert(err.message); }
+      load();
+    }
+
+    // ---------- create ----------
+    $('composer').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/notes', { method: 'POST', body: JSON.stringify({ title: $('title').value, content: $('content').value, color: chosenColor }) });
+        $('composer').reset();
+        load();
+      } catch (err) { alert(err.message); }
+    });
+
+    let t;
+    $('search').addEventListener('input', () => { clearTimeout(t); t = setTimeout(load, 250); });
+    load();
+  </script>
+</body>
+</html>
