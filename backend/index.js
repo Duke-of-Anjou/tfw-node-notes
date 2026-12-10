@@ -69,8 +69,13 @@ app.delete('/notes/:id', checkId, handle(async (req, res) => {
 await connectDB('node_notes');
 
 // Seed a welcome note into an empty database so the app isn't blank the first time
+// A fixed _id + upsert means two servers starting at once can't both add it
 if ((await Note.estimatedDocumentCount()) === 0) {
-  await Note.create({ title: 'Welcome to NodeNotes 👋', content: 'This note lives in MongoDB.\nEdit me, pin me, or delete me!', pinned: true, color: 'purple' });
+  await Note.updateOne(
+    { _id: '000000000000000000000001' },
+    { $setOnInsert: { title: 'Welcome to NodeNotes 👋', content: 'This note lives in MongoDB.\nEdit me, pin me, or delete me!', pinned: true, color: 'purple' } },
+    { upsert: true }
+  );
 }
 
 app.listen(PORT, () => console.log(`NodeNotes API on http://localhost:${PORT}`));
